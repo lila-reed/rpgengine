@@ -195,6 +195,12 @@ export function createCampaign(data, scripts, resolveMap, saved) {
     const interactive = (e) =>
       !!(e.event || e.dialogue || e.sound || e.music || e.type === 'item' || bound(e))
     for (const e of next.entities) if (interactive(e)) e.prompt ||= e.title || '互动'
+    function advanceActors(state, moved) {
+      const result = hooks.onStep?.({ state, moved, world, data, mapId: id, game: instance })
+      if (!result?.sequence) return false
+      setCue(result.sequence, 0, state)
+      return true
+    }
     const rules = {
       locked: (action) =>
         world.sequence
@@ -217,14 +223,16 @@ export function createCampaign(data, scripts, resolveMap, saved) {
           base.canInteract?.(s, e, world, data) && base.interact?.(s, e, world, data),
           trigger('interact', s, e),
         ),
+      step: (state) => advanceActors(state, false),
       enter(s) {
-        if (world.sequence) return
+        if (world.sequence || advanceActors(s, true)) return
         const portal = next.portals?.find((p) => p.x === s.player.x && p.y === s.player.y)
         return combine(base.enter?.(s, world, data), trigger('enter', s), portal && { portal })
       },
     }
     const instance = createGame(next, rules)
-    const restored = !!states[id]
+    // A retry can rebuild just the destination, leaving the rest of the save intact.
+    const restored = !!states[id] && !arrival?.fresh
     if (restored) {
       const old = states[id]
       if (

@@ -139,6 +139,7 @@ export function createGame({ tiles, player, entities }, rules) {
   // One simulation step. Patrol cursors and positions belong to the saved map.
   function stepActors(moving = false) {
     const locked = rules.locked?.()
+    if (!locked && rules.step?.(state)) return
     let leader = state.player
     for (const e of state.entities) {
       if (!e.active || e.solid) continue
@@ -171,5 +172,5 @@ export function createGame({ tiles, player, entities }, rules) {
       }
     }
   }
-  return { state, move, passable, routeTo, nearby, interact, stepActors }
+  return { state, move, passable, stepFrom, routeTo, nearby, interact, stepActors }
 }
