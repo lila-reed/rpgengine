@@ -1,0 +1,18 @@
+{
+  "name": "@lilarpg/rpgengine",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./campaign": "./campaign.mjs",
+    "./actors": "./actors.mjs"
+  },
+  "files": [
+    "*.mjs",
+    "*.css",
+    "*.html"
+  ],
+  "lilarpg": {
+    "kind": "rpgengine"
+  }
+}

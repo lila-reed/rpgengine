@@ -1,0 +1,13 @@
+node_modules/
+.lilarpg/
+coverage/
+*.tgz
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.bak
