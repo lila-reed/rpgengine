@@ -113,35 +113,91 @@ export function createGame({ tiles, player, entities }, rules) {
     return { ok: true, event: rules.interact(state, target) }
   }
 
-  // BFS shares collision rules with move(). An empty route means already there.
+  // Sample the nearest cell on the line at each step along its longer axis.
+  // A clear line already has the minimum step count, even for a ranged goal.
+  function directRoute(start, goal, range) {
+    const steps = distance(start, goal)
+    const path = []
+    let point = start
+    for (let i = 1; i <= steps - range; i++) {
+      const dir = directionTo(point, {
+        x: start.x + Math.round(((goal.x - start.x) * i) / steps),
+        y: start.y + Math.round(((goal.y - start.y) * i) / steps),
+      })
+      point = stepFrom(point, dir)
+      if (!point) return null
+      path.push(dir)
+    }
+    return path
+  }
+
   function routeTo(goal, range = 0, start = state.player) {
-    const queue = [{ point: start, path: [] }]
+    if (distance(start, goal) <= range) return []
+    if (!Number.isFinite(range) || range < 0) return null
+    if (range === 0 && !passable(goal.x, goal.y)) return null
+    if (Number.isInteger(goal.x) && Number.isInteger(goal.y)) {
+      const direct = directRoute(start, goal, Math.floor(range))
+      if (direct) return direct
+    }
+
+    // Compare a whole BFS layer before expanding it. Among shortest routes
+    // prefer fewer (slower) diagonals, then less total drift from the line.
+    const dx = goal.x - start.x
+    const dy = goal.y - start.y
+    const better = (a, b) =>
+      !b ||
+      a.diagonals < b.diagonals ||
+      (a.diagonals === b.diagonals && a.drift < b.drift)
+    const free = cachedPassability()
     const key = (p) => p.y * width + p.x
-    const seen = new Set([key(start)])
-    for (let i = 0; i < queue.length; i++) {
-      const { point, path } = queue[i]
-      if (distance(goal, point) <= range) return path
-      for (let dir = 0; dir < directions.length; dir++) {
-        const next = stepFrom(point, dir)
-        if (!next || seen.has(key(next))) continue
-        seen.add(key(next))
-        queue.push({ point: next, path: [...path, dir] })
+    const seen = new Set()
+    let layer = new Map([[key(start), { point: start, diagonals: 0, drift: 0 }]])
+    while (layer.size) {
+      const next = new Map()
+      let best
+      for (const k of layer.keys()) seen.add(k)
+      for (const prev of layer.values()) {
+        for (let dir = 0; dir < directions.length; dir++) {
+          const point = stepFrom(prev.point, dir, free)
+          if (!point || seen.has(key(point))) continue
+          const node = {
+            point,
+            prev,
+            dir,
+            diagonals: prev.diagonals + (dir % 2 === 0 ? 1 : 0),
+            drift: prev.drift + Math.abs(dx * (point.y - start.y) - dy * (point.x - start.x)),
+          }
+          if (!better(node, next.get(key(point)))) continue
+          next.set(key(point), node)
+          if (distance(goal, point) <= range && better(node, best)) best = node
+        }
       }
+      if (best) {
+        const path = []
+        for (let node = best; node.prev; node = node.prev) path.push(node.dir)
+        return path.reverse()
+      }
+      layer = next
     }
     return null
   }
-  // Many non-solid actors can share one reverse BFS for a single simulation tick.
-  function directionsTo(goal) {
-    if (!passable(goal.x, goal.y)) return () => undefined
+
+  function cachedPassability() {
     const cache = new Int8Array(width * tiles.length)
-    const field = new Int8Array(cache.length).fill(-1)
-    const index = ({ x, y }) => y * width + x
-    function free(x, y) {
+    return (x, y) => {
       if (x < 0 || x >= width || y < 0 || y >= tiles.length) return false
       const k = y * width + x
       if (!cache[k]) cache[k] = passable(x, y) ? 1 : -1
       return cache[k] === 1
     }
+  }
+
+  // Many non-solid actors can share one reverse BFS for a single simulation tick.
+  function directionsTo(goal) {
+    if (!passable(goal.x, goal.y)) return () => undefined
+    const free = cachedPassability()
+    const field = new Int8Array(width * tiles.length).fill(-1)
+    const index = ({ x, y }) => y * width + x
     const queue = [goal]
     field[index(goal)] = -2
     for (let i = 0; i < queue.length; i++) {

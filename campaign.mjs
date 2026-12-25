@@ -204,6 +204,10 @@ export function createCampaign(data, scripts, resolveMap, saved) {
     for (const e of next.entities) if (interactive(e)) e.prompt ||= e.title || '互动'
     function advanceActors(state, moved) {
       const result = hooks.onStep?.({ state, moved, world, data, mapId: id, game: instance })
+      if (result?.event) {
+        dispatch([result.event], state)
+        return true
+      }
       if (!result?.sequence) return false
       setCue(result.sequence, 0, state)
       return true
@@ -270,6 +274,12 @@ export function createCampaign(data, scripts, resolveMap, saved) {
     hooks,
     travel: (p) => open(p.to, p),
     currentStep,
+    // Only active play time is supplied by the host. Save clocks as durations.
+    elapse(ms) {
+      if (!hooks.onTime || !Number.isFinite(ms) || ms <= 0) return
+      const result = hooks.onTime({ ms, world, state: game.state, mapId, data })
+      if (result?.sequence) setCue(result.sequence, 0, game.state)
+    },
     get phoneUnlocked() {
       return (
         !map.hidePockets &&
