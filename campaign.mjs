@@ -15,7 +15,7 @@ export function createCampaign(data, scripts, resolveMap, saved) {
   }
   const world = structuredClone(saved?.world ?? { inventory: {}, flags: {}, progress: {}, used: {} })
   const states = structuredClone(saved?.states ?? {})
-  if (saved) hooks.migrateSave?.(world, states, data, saved.mapId)
+  const migrated = saved && hooks.migrateSave?.(world, states, data, saved.mapId)
   let mapId, game, map
   // Sequence cursors and actor positions are plain data, independent of frame rate.
   function ready(event) {
@@ -84,7 +84,11 @@ export function createCampaign(data, scripts, resolveMap, saved) {
       delete world.sequence
       return open(p.to, p)
     }
-    setCue(name, index + 1, game.state)
+    if (cue.nextEvent) {
+      delete world.sequence
+      dispatch([cue.nextEvent], game.state)
+    } else if (cue.next) setCue(cue.next, 0, game.state)
+    else setCue(name, index + 1, game.state)
   }
   function openPhone(now = Date.now(), base) {
     const config = data.phone
@@ -145,6 +149,9 @@ export function createCampaign(data, scripts, resolveMap, saved) {
       if (obj.dialogue || obj.sound || obj.music)
         results.push({ dialogue: obj.dialogue, sound: obj.sound, music: obj.music })
     }
+    return dispatch(ids, state, target, results)
+  }
+  function dispatch(ids, state, target, results = []) {
     for (const id of ids) {
       const event = data.events?.[id]
       if (
@@ -254,8 +261,9 @@ export function createCampaign(data, scripts, resolveMap, saved) {
     const events = !arrival && saved && restored ? [] : trigger('start', game.state)
     return { game, map, events }
   }
-  const start = open(saved?.mapId ?? data.startMap ?? 'main')
-  if (saved && !world.log && world.sequence) recordLine(world.sequence.name, currentCue())
+  const start = open(migrated?.mapId ?? saved?.mapId ?? data.startMap ?? 'main')
+  if (migrated?.event && !world.sequence) dispatch([migrated.event], game.state)
+  else if (saved && !world.log && world.sequence) recordLine(world.sequence.name, currentCue())
   return {
     world,
     start,

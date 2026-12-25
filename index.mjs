@@ -64,10 +64,10 @@ export function createGame({ tiles, player, entities }, rules) {
   }
   if (!passable(player.x, player.y)) throw Error('Blocked spawn')
 
-  function stepFrom({ x, y }, dir) {
+  function stepFrom({ x, y }, dir, free = passable) {
     const [dx, dy] = directions[dir]
-    if (!passable(x + dx, y + dy)) return null
-    if (dx && dy && (!passable(x + dx, y) || !passable(x, y + dy))) return null
+    if (!free(x + dx, y + dy)) return null
+    if (dx && dy && (!free(x + dx, y) || !free(x, y + dy))) return null
     return { x: x + dx, y: y + dy }
   }
 
@@ -130,6 +130,35 @@ export function createGame({ tiles, player, entities }, rules) {
     }
     return null
   }
+  // Many non-solid actors can share one reverse BFS for a single simulation tick.
+  function directionsTo(goal) {
+    if (!passable(goal.x, goal.y)) return () => undefined
+    const cache = new Int8Array(width * tiles.length)
+    const field = new Int8Array(cache.length).fill(-1)
+    const index = ({ x, y }) => y * width + x
+    function free(x, y) {
+      if (x < 0 || x >= width || y < 0 || y >= tiles.length) return false
+      const k = y * width + x
+      if (!cache[k]) cache[k] = passable(x, y) ? 1 : -1
+      return cache[k] === 1
+    }
+    const queue = [goal]
+    field[index(goal)] = -2
+    for (let i = 0; i < queue.length; i++) {
+      for (let d = 0; d < directions.length; d++) {
+        const next = stepFrom(queue[i], d, free)
+        if (!next || field[index(next)] !== -1) continue
+        field[index(next)] = (d + 4) % 8
+        queue.push(next)
+      }
+    }
+    return (from) => {
+      if (tiles[from.y]?.[from.x] == null) return
+      const d = field[index(from)]
+      if (d >= 0) return d
+    }
+  }
+
   function approach(actor, goal) {
     const dir = routeTo(goal, 0, actor)?.[0]
     if (dir == null) return
@@ -172,5 +201,5 @@ export function createGame({ tiles, player, entities }, rules) {
       }
     }
   }
-  return { state, move, passable, stepFrom, routeTo, nearby, interact, stepActors }
+  return { state, move, passable, stepFrom, routeTo, directionsTo, nearby, interact, stepActors }
 }
