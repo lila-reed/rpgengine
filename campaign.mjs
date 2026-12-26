@@ -21,7 +21,14 @@ export function createCampaign(data, scripts, resolveMap, saved) {
   function ready(event) {
     if (!event?.delayFrom) return true
     const start = world.flags[event.delayFrom]
-    return Number.isFinite(start) && Date.now() - start >= event.delayMs
+    return Number.isFinite(start) &&
+      ((event.skipDelayFlag && world.flags[event.skipDelayFlag]) || Date.now() - start >= event.delayMs)
+  }
+  function available(id) {
+    const event = data.events?.[id]
+    return event && ready(event) && !(event.once && world.used[id]) &&
+      (!event.condition || world.flags[event.condition]) &&
+      (!event.unless || !world.flags[event.unless])
   }
   function currentStep(id = mapId) {
     for (const [key, q] of Object.entries(data.quests ?? {})) {
@@ -154,14 +161,7 @@ export function createCampaign(data, scripts, resolveMap, saved) {
   function dispatch(ids, state, target, results = []) {
     for (const id of ids) {
       const event = data.events?.[id]
-      if (
-        !event ||
-        !ready(event) ||
-        (event.once && world.used[id]) ||
-        (event.condition && !world.flags[event.condition]) ||
-        (event.unless && world.flags[event.unless])
-      )
-        continue
+      if (!available(id)) continue
       world.used[id] = true
       if (event.flag) world.flags[event.flag] = event.value ?? true
       if (event.phoneBase) openPhone(Date.now(), event.phoneBase)
@@ -181,7 +181,7 @@ export function createCampaign(data, scripts, resolveMap, saved) {
       const result = {
         ...event,
         complete,
-        ...hooks.onEvent?.(id, { state, world, mapId, data, target }),
+        ...hooks.onEvent?.(id, { state, world, mapId, data, target, game }),
       }
       if (result.sequence) setCue(result.sequence, 0, state)
       else results.push(result)
@@ -195,13 +195,19 @@ export function createCampaign(data, scripts, resolveMap, saved) {
   function open(id, arrival) {
     const next = resolveMap(id)
     const base = hooks.rules
-    const bound = (e) =>
-      Object.values(data.triggers ?? {}).some(
-        (t) => t.when === 'interact' && (t.map || 'main') === id && (!t.target || t.target === e.id),
-      )
-    const interactive = (e) =>
-      !!(e.event || e.dialogue || e.sound || e.music || e.type === 'item' || bound(e))
-    for (const e of next.entities) if (interactive(e)) e.prompt ||= e.title || '互动'
+    const objects = new Map(next.entities.map((e) => [e.id, e]))
+    const triggers = Object.values(data.triggers ?? {}).filter(
+      (t) => t.when === 'interact' && (t.map || 'main') === id,
+    )
+    function interactive(actor, check = true) {
+      const obj = objects.get(actor.id) ?? actor
+      const event = actor.event ?? obj.event
+      return obj.dialogue || obj.sound || obj.music || obj.type === 'item' ||
+        (event && (!check || available(event))) ||
+        triggers.some((t) => (!t.target || t.target === actor.id) &&
+          (!check || ((!t.flag || world.flags[t.flag]) && available(t.event))))
+    }
+    for (const e of next.entities) if (interactive(e, false)) e.prompt ||= e.title || '互动'
     function advanceActors(state, moved) {
       const result = hooks.onStep?.({ state, moved, world, data, mapId: id, game: instance })
       if (result?.event) {
@@ -226,8 +232,7 @@ export function createCampaign(data, scripts, resolveMap, saved) {
         e.interactive !== false &&
         (!e.gather || (e.x === e.gather.x && e.y === e.gather.y)) &&
         (e.id === currentStep(id)?.target ||
-          !!e.event ||
-          interactive(next.entities.find((a) => a.id === e.id)) ||
+          interactive(e) ||
           base.canInteract?.(s, e, world, data)),
       interact: (s, e) =>
         combine(
